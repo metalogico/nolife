@@ -25,6 +25,10 @@ class GameResource extends JsonResource
             'rating' => $this->rating,
             'duration_minutes' => $this->duration_minutes,
             'total_played_minutes' => $this->total_played_minutes,
+            ...($request->routeIs('api.games.*', 'api.metadata.store', 'api.cover.store') ? [
+                'priority' => $this->priority->value,
+                'notes' => $this->notes,
+            ] : []),
             'summary' => $this->summary,
             'release_year' => $this->release_year,
             'developer' => $this->developer,

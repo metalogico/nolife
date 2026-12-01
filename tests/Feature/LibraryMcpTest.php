@@ -181,12 +181,15 @@ it('returns a tool validation error for unsafe or unsupported search arguments',
 
 it('reads detail and summary without writes or provider requests', function (): void {
     Http::preventStrayRequests();
-    $game = Game::factory()->playing()->create(['genres' => ['Adventure'], 'duration_minutes' => 0]);
+    $game = Game::factory()->playing()->create([
+        'genres' => ['Adventure'], 'duration_minutes' => 0, 'priority' => 'high', 'notes' => 'Only in the browser.',
+    ]);
     $before = $game->fresh()->toArray();
 
     libraryMcpTool('get_game', ['id' => $game->id])->assertOk()
         ->assertJsonPath('result.structuredContent.game.title', $game->title)
-        ->assertJsonPath('result.structuredContent.game.duration_minutes', 0);
+        ->assertJsonPath('result.structuredContent.game.duration_minutes', 0)
+        ->assertJsonMissingPaths(['result.structuredContent.game.priority', 'result.structuredContent.game.notes']);
     libraryMcpTool('get_library_summary')->assertOk()
         ->assertJsonPath('result.structuredContent.total', 1)
         ->assertJsonPath('result.structuredContent.counts.playing', 1)
@@ -244,7 +247,8 @@ it('updates only the selected copy and preserves omitted values and images', fun
     libraryMcpTool('update_game', ['id' => $game->id, 'status' => 'completed', 'rating' => 9], 'write-fixture-token')
         ->assertOk()->assertJsonPath('result.structuredContent.game.status', 'completed')
         ->assertJsonPath('result.structuredContent.game.duration_minutes', 600)
-        ->assertJsonPath('result.structuredContent.game.header_image_id', $header->id);
+        ->assertJsonPath('result.structuredContent.game.header_image_id', $header->id)
+        ->assertJsonMissingPaths(['result.structuredContent.game.priority', 'result.structuredContent.game.notes']);
     $this->assertDatabaseHas('games', ['id' => $game->id, 'rating' => 9, 'total_played_minutes' => 120]);
     $this->assertDatabaseHas('games', ['id' => $other->id, 'rating' => 5, 'status' => 'planned']);
     $this->assertModelExists($header);
@@ -265,6 +269,16 @@ it('rejects empty updates and unsupported identity changes', function (array $ch
         ->assertOk()->assertJsonPath('result.isError', true);
     $this->assertDatabaseHas('games', ['id' => $game->id, 'rating' => 8, 'igdb_id' => null]);
 })->with([[[]], [['igdb_id' => 1942]], [['rating' => 0]], [['total_played_minutes' => -1]], [['title' => '   ']], [['platform' => '']]]);
+
+it('keeps browser-only personal fields outside MCP writes', function (): void {
+    $game = Game::factory()->create(['priority' => 'high', 'notes' => 'Only in the browser.']);
+
+    libraryMcpTool('update_game', ['id' => $game->id, 'priority' => 'low'], 'write-fixture-token')
+        ->assertOk()->assertJsonPath('result.isError', true);
+    libraryMcpTool('update_game', ['id' => $game->id, 'notes' => null], 'write-fixture-token')
+        ->assertOk()->assertJsonPath('result.isError', true);
+    $this->assertDatabaseHas('games', ['id' => $game->id, 'priority' => 'high', 'notes' => 'Only in the browser.']);
+});
 
 it('adds a known IGDB game using the existing metadata and image job flow', function (): void {
     config(['nolife.igdb_client_id' => 'fixture-client', 'nolife.igdb_client_secret' => 'fixture-secret']);

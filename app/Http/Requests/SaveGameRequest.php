@@ -15,7 +15,7 @@ class SaveGameRequest extends FormRequest
 
     public function rules(): array
     {
-        return GameInput::rules($this->isMethod('POST'));
+        return GameInput::rules($this->isMethod('POST'), includePrivateFields: true);
     }
 
     protected function prepareForValidation(): void

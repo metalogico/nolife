@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\GameFormat;
+use App\Enums\GamePriority;
 use App\Enums\GameStatus;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -11,7 +12,7 @@ use Illuminate\Validation\ValidationException;
 class GameInput
 {
     /** @return array<string, array<int, mixed>> */
-    public static function rules(bool $creating): array
+    public static function rules(bool $creating, bool $includePrivateFields = false): array
     {
         $required = $creating ? 'required' : 'sometimes';
 
@@ -29,6 +30,10 @@ class GameInput
             'developer' => ['sometimes', 'nullable', 'string', 'max:255'],
             'publisher' => ['sometimes', 'nullable', 'string', 'max:255'],
             'igdb_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            ...($includePrivateFields ? [
+                'priority' => ['sometimes', 'required', Rule::enum(GamePriority::class)],
+                'notes' => ['sometimes', 'nullable', 'string', 'max:10000'],
+            ] : []),
         ];
     }
 

@@ -24,7 +24,7 @@ class GameController extends Controller
             'platform' => ['nullable', 'string', 'max:80'],
             'format' => ['nullable', Rule::enum(GameFormat::class)],
             'genre' => ['nullable', 'string', 'max:255'],
-            'sort' => ['nullable', Rule::in(['title', 'recent', 'rating'])],
+            'sort' => ['nullable', Rule::in(['title', 'recent', 'rating', 'duration_asc', 'duration_desc'])],
             'page' => ['nullable', 'integer', 'min:1'],
         ]);
         $query = Game::query()->with('images');
@@ -40,9 +40,14 @@ class GameController extends Controller
         if (filled($filters['genre'] ?? null)) {
             $query->whereJsonContains('genres', $filters['genre']);
         }
-        match ($filters['sort'] ?? 'title') {
+        $sort = $filters['sort'] ?? 'title';
+        match ($sort) {
             'recent' => $query->orderByDesc('created_at'),
             'rating' => $query->orderByDesc('rating'),
+            'duration_asc', 'duration_desc' => $query
+                ->orderByRaw('duration_minutes IS NULL')
+                ->orderBy('duration_minutes', $sort === 'duration_asc' ? 'asc' : 'desc')
+                ->orderByRaw('title COLLATE NOCASE'),
             default => $query->orderByRaw('title COLLATE NOCASE'),
         };
 

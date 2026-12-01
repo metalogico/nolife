@@ -42,6 +42,7 @@ import {
   loadGame,
   loadInfo,
   replaceGame,
+  invalidateGameLists,
 } from './library'
 import type { Game, GameStatus, LibraryView, Session, Filters } from './types'
 import { statuses, labels } from './types'
@@ -102,6 +103,7 @@ const menu = shallowRef<{ anchor: HTMLElement; items: MenuItem[] } | null>(null)
 type Modal =
   | { kind: 'metadata'; game?: Game; initialStatus?: GameStatus }
   | { kind: 'edit'; game: Game }
+  | { kind: 'notes'; game: Game }
   | { kind: 'delete'; game: Game }
   | { kind: 'images'; index: number }
 const modal = shallowRef<Modal | null>(null)
@@ -116,6 +118,8 @@ watch(loading, (busy) => {
 })
 const deleting = ref(false)
 const deleteError = ref('')
+const notesDraft = ref('')
+const notesError = ref('')
 const toast = ref<{ text: string; error?: boolean } | null>(null)
 let toastTimer: ReturnType<typeof setTimeout>
 let searchTimer: ReturnType<typeof setTimeout>
@@ -301,6 +305,11 @@ watch(
   },
   { immediate: true },
 )
+watch(selectedId, (id) => {
+  if (modal.value?.kind === 'notes' && modal.value.game.id !== id) {
+    modal.value = null
+  }
+})
 watch(libraryRevision, async () => {
   scrollPositions.clear()
   try {
@@ -543,25 +552,49 @@ function updateMessage(changes: Partial<Game>): string {
   if ('duration_minutes' in changes || 'total_played_minutes' in changes) {
     return 'Play time saved'
   }
+  if ('priority' in changes) {
+    return 'Priority saved'
+  }
+  if ('notes' in changes) {
+    return changes.notes === null ? 'Notes cleared' : 'Notes saved'
+  }
   return changes.rating === null ? 'Rating cleared' : 'Rating saved'
 }
 
-async function updateGame(game: Game, changes: Partial<Game>): Promise<boolean> {
+async function updateGame(
+  game: Game,
+  changes: Partial<Game>,
+  reportError = (message: string) => notify(message, true),
+): Promise<boolean> {
   if (busyGame.value) {
     return false
   }
   const previous = { ...game }
   busyGame.value = game.id
   replaceGame({ ...game, ...changes })
+  let committed = false
   try {
     const result = await api<{ data: Game }>('games/' + game.id, {
       method: 'PATCH',
       body: JSON.stringify(changes),
     })
+    committed = true
     replaceGame(result.data)
-    await loadInfo()
-    if (isStatistics.value) {
-      await loadStatistics()
+
+    const interruptedListLoad = invalidateGameLists()
+    const durationSort =
+      filters.value.sort === 'duration_asc' || filters.value.sort === 'duration_desc'
+    if (
+      isLibrary.value &&
+      (interruptedListLoad || ('duration_minutes' in changes && durationSort))
+    ) {
+      void loadGames(filters.value)
+    }
+    if (Object.keys(changes).some((field) => field !== 'priority' && field !== 'notes')) {
+      await loadInfo()
+      if (isStatistics.value) {
+        await loadStatistics()
+      }
     }
     if (
       changes.status &&
@@ -577,11 +610,45 @@ async function updateGame(game: Game, changes: Partial<Game>): Promise<boolean> 
     notify(updateMessage(changes))
     return true
   } catch (error) {
+    if (committed) {
+      notify(error instanceof Error ? error.message : 'The library could not be refreshed.', true)
+      return true
+    }
     replaceGame(previous)
-    notify(error instanceof Error ? error.message : 'Changes could not be saved.', true)
+    reportError(error instanceof Error ? error.message : 'Changes could not be saved.')
     return false
   } finally {
     busyGame.value = null
+  }
+}
+
+function openNotes(game: Game) {
+  notesDraft.value = game.notes ?? ''
+  notesError.value = ''
+  modal.value = { kind: 'notes', game }
+}
+
+async function saveNotes() {
+  const editor = modal.value
+  if (editor?.kind !== 'notes' || busyGame.value) {
+    return
+  }
+  notesError.value = ''
+  const notes = notesDraft.value.trim() || null
+  if (notes === editor.game.notes) {
+    dialog.value?.close()
+    return
+  }
+  const saved = await updateGame(editor.game, { notes }, (message) => {
+    if (modal.value === editor) {
+      notesError.value = message
+    }
+  })
+  if (saved) {
+    await nextTick()
+    if (modal.value === editor) {
+      dialog.value?.close()
+    }
   }
 }
 
@@ -653,7 +720,13 @@ onMounted(() => {
   document.addEventListener('keydown', keyboard)
   window.addEventListener('nolife:unauthorized', unauthorized)
   poll = setInterval(async () => {
-    if (!session.value?.authenticated || document.hidden || modal.value || loading.value) {
+    if (
+      !session.value?.authenticated ||
+      document.hidden ||
+      modal.value ||
+      loading.value ||
+      busyGame.value
+    ) {
       return
     }
     if (selected.value?.images_pending) {
@@ -877,7 +950,7 @@ onBeforeUnmount(() => {
         :back-label="isStatistics ? 'Statistics' : undefined"
         :transition-id="transitionId"
         :busy="busyGame === selected.id"
-        :save-playtime="updateGame"
+        :save-game-changes="updateGame"
         @open="openGame"
         @back="closeGame"
         @edit="modal = { kind: 'edit', game: $event }"
@@ -885,6 +958,7 @@ onBeforeUnmount(() => {
         @menu="openGameMenu"
         @status="openStatus"
         @rating="(game, rating) => updateGame(game, { rating })"
+        @notes="openNotes"
         @image="modal = { kind: 'images', index: $event }"
         @header="(game, imageId) => updateGame(game, { header_image_id: imageId })"
       />
@@ -940,6 +1014,8 @@ onBeforeUnmount(() => {
                 { value: 'title', label: 'Name A–Z' },
                 { value: 'recent', label: 'Recently added' },
                 { value: 'rating', label: 'Highest rated' },
+                { value: 'duration_asc', label: 'Shortest expected first' },
+                { value: 'duration_desc', label: 'Longest expected first' },
               ]"
               label="Sort games"
               @update:model-value="setFilter('sort', $event)"
@@ -1074,6 +1150,45 @@ onBeforeUnmount(() => {
         @cancel="dialog?.close()"
         @saved="saved"
       />
+    </DialogShell>
+    <DialogShell
+      ref="dialog"
+      v-else-if="modal?.kind === 'notes'"
+      title="Notes"
+      :description="modal.game.title"
+      size="medium"
+      :busy="busyGame === modal.game.id"
+      @close="modal = null"
+    >
+      <form class="editor-form" @submit.prevent="saveNotes">
+        <div class="editor-body">
+          <label class="field field--full">
+            <span class="sr-only">Personal notes</span>
+            <textarea
+              v-model="notesDraft"
+              rows="7"
+              maxlength="10000"
+              :readonly="busyGame === modal.game.id"
+              autofocus
+            />
+          </label>
+          <p v-if="notesError" class="form-error field--full" role="alert">{{ notesError }}</p>
+        </div>
+        <footer class="dialog-footer">
+          <button
+            type="button"
+            class="button button--quiet"
+            :disabled="busyGame === modal.game.id"
+            @click="dialog?.close()"
+          >
+            Cancel
+          </button>
+          <button type="submit" class="button button--primary" :disabled="busyGame !== null">
+            <IconLoader2 v-if="busyGame === modal.game.id" class="spin" :size="18" />
+            {{ busyGame === modal.game.id ? 'Saving…' : 'Save notes' }}
+          </button>
+        </footer>
+      </form>
     </DialogShell>
     <DialogShell
       ref="dialog"

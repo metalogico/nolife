@@ -11,11 +11,13 @@ import {
   IconChevronRight,
   IconPhotoUp,
   IconCheck,
+  IconNote,
 } from '@tabler/icons-vue'
 import StarRating from './StarRating.vue'
 import PlatformIcon from './PlatformIcon.vue'
 import EditablePlaytime from './EditablePlaytime.vue'
-import type { Game, LibraryView } from '../types'
+import CustomSelect from './CustomSelect.vue'
+import type { Game, GamePriority, LibraryView } from '../types'
 import { labels } from '../types'
 const props = defineProps<{
   game: Game
@@ -24,7 +26,7 @@ const props = defineProps<{
   backLabel?: string
   transitionId?: number | null
   busy?: boolean
-  savePlaytime: (game: Game, changes: Partial<Game>) => Promise<boolean>
+  saveGameChanges: (game: Game, changes: Partial<Game>) => Promise<boolean>
 }>()
 const emit = defineEmits<{
   open: [Game]
@@ -34,9 +36,15 @@ const emit = defineEmits<{
   menu: [Game, HTMLElement]
   status: [Game, HTMLElement]
   rating: [Game, number | null]
+  notes: [Game]
   image: [number]
   header: [Game, number]
 }>()
+const priorityOptions: { value: GamePriority; label: string }[] = [
+  { value: 'high', label: 'High' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'low', label: 'Low' },
+]
 const screenshots = computed(() =>
   props.game.images.filter((image) => image.kind === 'screenshot' || image.kind === 'artwork'),
 )
@@ -47,6 +55,13 @@ const context = computed(() =>
 )
 const contextScroll = ref<HTMLDivElement>()
 let contextObserver: ResizeObserver | undefined
+
+function savePriority(value: string) {
+  const priority = priorityOptions.find((option) => option.value === value)?.value
+  if (priority && priority !== props.game.priority) {
+    void props.saveGameChanges(props.game, { priority })
+  }
+}
 
 function revealSelectedGame() {
   const scroller = contextScroll.value
@@ -194,14 +209,14 @@ onBeforeUnmount(() => contextObserver?.disconnect())
               />
             </div>
           </div>
-          <div class="playtime-readouts" aria-label="Play time">
+          <div class="playtime-readouts" role="group" aria-label="Play time and priority">
             <EditablePlaytime
               :game-id="game.id"
               label="Expected length"
               :minutes="game.duration_minutes"
               :icon="IconClock"
               :disabled="busy"
-              :save="(minutes) => savePlaytime(game, { duration_minutes: minutes })"
+              :save="(minutes) => saveGameChanges(game, { duration_minutes: minutes })"
             />
             <EditablePlaytime
               :game-id="game.id"
@@ -209,9 +224,34 @@ onBeforeUnmount(() => contextObserver?.disconnect())
               :minutes="game.total_played_minutes"
               :icon="IconHourglass"
               :disabled="busy"
-              :save="(minutes) => savePlaytime(game, { total_played_minutes: minutes })"
+              :save="(minutes) => saveGameChanges(game, { total_played_minutes: minutes })"
             />
+            <div class="duration-readout priority-readout">
+              <span class="control-label">Priority</span>
+              <CustomSelect
+                :model-value="game.priority"
+                :options="priorityOptions"
+                label="Priority"
+                :disabled="busy"
+                @update:model-value="savePriority"
+              />
+            </div>
           </div>
+          <button
+            type="button"
+            class="text-button detail-notes"
+            :aria-label="game.notes ? 'Edit notes' : undefined"
+            aria-haspopup="dialog"
+            @click="emit('notes', game)"
+          >
+            <IconNote :size="18" aria-hidden="true" />
+            <span>
+              <span class="detail-notes-label">{{ game.notes ? 'Notes' : 'Add notes' }}</span>
+              <span v-if="game.notes" class="detail-notes-preview line-clamp-2">
+                {{ game.notes }}
+              </span>
+            </span>
+          </button>
           <p class="detail-summary">{{
             game.summary || 'No description yet. Fetch the game data or add a description manually.'
           }}</p>

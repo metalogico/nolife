@@ -27,6 +27,18 @@ export async function loadInfo(): Promise<void> {
   info.value = await api<LibraryInfo>('library')
 }
 
+export function invalidateGameLists(): boolean {
+  queryCache.clear()
+  if (!collectionController) {
+    return false
+  }
+  collectionController.abort()
+  collectionController = null
+  loading.value = false
+  loadingMore.value = false
+  return true
+}
+
 export function filterQuery(filters: Filters, nextPage = 1): string {
   const query = new URLSearchParams({ page: String(nextPage), sort: filters.sort })
   if (filters.view !== 'collection') {
@@ -52,11 +64,10 @@ export async function loadGames(filters: Filters, append = false, silent = false
     return
   }
   collectionController?.abort()
-  const requestController = new AbortController()
-  collectionController = requestController
   const key = filterQuery(filters)
   const cached = queryCache.get(key)
   if (!append && !silent && cached && Date.now() - cached.cachedAt < 15000) {
+    collectionController = null
     games.value = cached.data
     page.value = cached.page
     lastPage.value = cached.lastPage
@@ -65,6 +76,8 @@ export async function loadGames(filters: Filters, append = false, silent = false
     libraryError.value = ''
     return
   }
+  const requestController = new AbortController()
+  collectionController = requestController
   if (!silent) {
     loading.value = true
     loadingMore.value = append
@@ -99,6 +112,9 @@ export async function loadGames(filters: Filters, append = false, silent = false
         error instanceof Error ? error.message : 'The collection could not be loaded.'
     }
   } finally {
+    if (collectionController === requestController) {
+      collectionController = null
+    }
     if (!requestController.signal.aborted && !silent) {
       loadingMore.value = false
       loading.value = false
@@ -107,9 +123,8 @@ export async function loadGames(filters: Filters, append = false, silent = false
 }
 let latestGameRequest = 0
 export function resetLibrary(): void {
-  collectionController?.abort()
+  invalidateGameLists()
   latestGameRequest++
-  queryCache.clear()
   games.value = []
   activeGame.value = null
   loading.value = false

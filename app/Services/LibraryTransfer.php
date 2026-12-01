@@ -24,12 +24,14 @@ class LibraryTransfer
 
     private const int MAX_JSON_BYTES = 16777216;
 
-    private const array GAME_FIELDS = [
+    private const array REQUIRED_GAME_FIELDS = [
         'id', 'title', 'platform', 'format', 'status', 'rating', 'duration_minutes',
         'total_played_minutes', 'summary', 'release_year', 'developer', 'publisher',
         'genres', 'igdb_id', 'igdb_url', 'metadata_fetched_at', 'header_image_id',
         'created_at', 'updated_at',
     ];
+
+    private const array GAME_FIELDS = [...self::REQUIRED_GAME_FIELDS, 'priority', 'notes'];
 
     private const array IMAGE_FIELDS = [
         'id', 'kind', 'source_id', 'source_url', 'path', 'thumbnail_path',
@@ -272,11 +274,11 @@ class LibraryTransfer
         $identities = [];
         $referencedFiles = [];
         foreach ($manifest['games'] as $game) {
-            if (! is_array($game) || array_diff(self::GAME_FIELDS, array_keys($game)) !== []) {
+            if (! is_array($game) || array_diff(self::REQUIRED_GAME_FIELDS, array_keys($game)) !== []) {
                 $this->invalid('A game record is incomplete.');
             }
             Validator::make($game, [
-                ...GameInput::rules(true),
+                ...GameInput::rules(true, includePrivateFields: true),
                 'id' => ['required', 'integer', 'min:1'],
                 'status' => ['required', Rule::in(['playing', 'planned', 'completed', 'tried', 'dropped'])],
                 'genres' => ['nullable', 'array', 'list', 'max:100'], 'genres.*' => ['string', 'max:255'],

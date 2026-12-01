@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\GameFormat;
+use App\Enums\GamePriority;
 use App\Enums\GameStatus;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -18,6 +19,8 @@ use Illuminate\Support\Str;
     'rating',
     'duration_minutes',
     'total_played_minutes',
+    'priority',
+    'notes',
     'summary',
     'release_year',
     'developer',
@@ -32,7 +35,7 @@ class Game extends Model
 {
     use HasFactory;
 
-    protected $attributes = ['status' => 'planned', 'format' => 'physical'];
+    protected $attributes = ['status' => 'planned', 'format' => 'physical', 'priority' => GamePriority::Medium->value];
 
     protected static function booted(): void
     {
@@ -52,6 +55,7 @@ class Game extends Model
         return [
             'format' => GameFormat::class,
             'status' => GameStatus::class,
+            'priority' => GamePriority::class,
             'rating' => 'integer',
             'duration_minutes' => 'integer',
             'total_played_minutes' => 'integer',

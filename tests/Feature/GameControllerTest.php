@@ -19,8 +19,9 @@ it('creates a planned, unrated manual game and returns the stored data', functio
         'title' => '  God of War  ', 'platform' => 'PS5', 'format' => 'physical',
     ])->assertCreated()->assertJsonPath('data.title', 'God of War')
         ->assertJsonPath('data.status', 'planned')->assertJsonPath('data.rating', null)
+        ->assertJsonPath('data.priority', 'medium')->assertJsonPath('data.notes', null)
         ->assertJsonPath('data.duration_minutes', null)->assertJsonPath('data.total_played_minutes', null)->assertJsonPath('data.images', []);
-    $this->assertDatabaseHas('games', ['title' => 'God of War', 'platform' => 'PS5', 'status' => 'planned']);
+    $this->assertDatabaseHas('games', ['title' => 'God of War', 'platform' => 'PS5', 'status' => 'planned', 'priority' => 'medium', 'notes' => null]);
 });
 
 it('requires the title, platform and ownership format', function (): void {
@@ -81,8 +82,11 @@ it('maintains independent copies on different platforms and formats', function (
         $this->postJson('/api/v1/games', ['title' => 'God of War', 'platform' => $platform, 'format' => $format])->assertCreated();
     }
     $physical = Game::query()->where('platform', 'PS5')->where('format', 'physical')->firstOrFail();
-    $this->patchJson('/api/v1/games/'.$physical->id, ['rating' => 10, 'status' => 'completed'])->assertOk();
-    $this->assertDatabaseHas('games', ['platform' => 'PS5', 'format' => 'digital', 'rating' => null, 'status' => 'planned']);
+    $this->patchJson('/api/v1/games/'.$physical->id, [
+        'rating' => 10, 'status' => 'completed', 'priority' => 'high', 'notes' => 'Replay on this copy.',
+    ])->assertOk()->assertJsonPath('data.priority', 'high')->assertJsonPath('data.notes', 'Replay on this copy.');
+    $this->assertDatabaseHas('games', ['id' => $physical->id, 'priority' => 'high', 'notes' => 'Replay on this copy.']);
+    $this->assertDatabaseHas('games', ['platform' => 'PS5', 'format' => 'digital', 'rating' => null, 'status' => 'planned', 'priority' => 'medium', 'notes' => null]);
     $this->assertDatabaseCount('games', 3);
 });
 
@@ -109,12 +113,32 @@ it('rejects unsupported personal values with 422', function (array $change, stri
     'rating above scale' => [['rating' => 11], 'rating'],
     'fractional rating' => [['rating' => 5.5], 'rating'],
     'unknown status' => [['status' => 'finished'], 'status'],
+    'unknown priority' => [['priority' => 'urgent'], 'priority'],
+    'null priority' => [['priority' => null], 'priority'],
+    'non-text notes' => [['notes' => ['a note']], 'notes'],
+    'notes above limit' => [['notes' => str_repeat('a', 10001)], 'notes'],
     'unknown format' => [['format' => 'disc'], 'format'],
     'negative duration' => [['duration_minutes' => -1], 'duration_minutes'],
     'negative played time' => [['total_played_minutes' => -1], 'total_played_minutes'],
     'fractional played minutes' => [['total_played_minutes' => 1.5], 'total_played_minutes'],
     'played time above limit' => [['total_played_minutes' => 6000001], 'total_played_minutes'],
 ]);
+
+it('preserves personal notes across partial updates and allows clearing them', function (): void {
+    $game = Game::factory()->create(['summary' => 'Original description']);
+    $url = '/api/v1/games/'.$game->id;
+    $notes = "Riprendere dal caffè.\nPorta <ovest>";
+
+    $this->withSession(personalSession())->patchJson($url, ['notes' => $notes])
+        ->assertOk()->assertJsonPath('data.notes', $notes)->assertJsonPath('data.summary', 'Original description');
+    $this->patchJson($url, ['priority' => 'low'])
+        ->assertOk()->assertJsonPath('data.notes', $notes)->assertJsonPath('data.priority', 'low');
+    $this->getJson($url)->assertOk()->assertJsonPath('data.notes', $notes);
+    $this->assertDatabaseHas('games', ['id' => $game->id, 'priority' => 'low', 'notes' => $notes]);
+
+    $this->patchJson($url, ['notes' => '  '])->assertOk()->assertJsonPath('data.notes', null);
+    $this->assertDatabaseHas('games', ['id' => $game->id, 'priority' => 'low', 'notes' => null]);
+});
 
 it('stores expected length and total played independently and allows clearing or zero play time', function (): void {
     $response = $this->withSession(personalSession())->postJson('/api/v1/games', [
@@ -216,6 +240,32 @@ it('paginates the gallery deterministically', function (): void {
     Game::factory()->count(38)->create();
     $this->withSession(personalSession())->getJson('/api/v1/games')->assertOk()->assertJsonCount(36, 'data')->assertJsonPath('meta.last_page', 2);
     $this->getJson('/api/v1/games?page=2')->assertOk()->assertJsonCount(2, 'data');
+});
+
+it('sorts filtered copies by expected length before pagination with unknown durations last', function (): void {
+    $planned = Game::factory()->state(['status' => 'planned', 'platform' => 'PS5']);
+    $planned->count(34)->create(['duration_minutes' => 60]);
+    $zero = $planned->create(['duration_minutes' => 0, 'total_played_minutes' => 900]);
+    $beta = $planned->create(['title' => 'Beta', 'duration_minutes' => 30]);
+    $alpha = $planned->create(['title' => 'alpha', 'duration_minutes' => 30]);
+    $alphaDigital = $planned->create(['title' => 'Alpha', 'format' => 'digital', 'duration_minutes' => 30]);
+    $longest = $planned->create(['duration_minutes' => 120, 'total_played_minutes' => 0]);
+    $unknown = $planned->create(['duration_minutes' => null]);
+    $planned->create(['platform' => 'PC', 'duration_minutes' => 1]);
+    $planned->create(['status' => 'playing', 'duration_minutes' => 1000]);
+
+    $url = '/api/v1/games?status=planned&platform=PS5&sort=';
+    $this->withSession(personalSession())->getJson($url.'duration_asc')->assertOk()
+        ->assertJsonPath('meta.total', 40)->assertJsonCount(36, 'data')
+        ->assertJsonPath('data.0.id', $zero->id)->assertJsonPath('data.1.id', $alpha->id)
+        ->assertJsonPath('data.2.id', $alphaDigital->id)->assertJsonPath('data.3.id', $beta->id);
+    $this->getJson($url.'duration_asc&page=2')->assertOk()->assertJsonCount(4, 'data')
+        ->assertJsonPath('data.2.id', $longest->id)->assertJsonPath('data.3.id', $unknown->id);
+
+    $this->getJson($url.'duration_desc')->assertOk()->assertJsonPath('meta.total', 40)->assertJsonCount(36, 'data')
+        ->assertJsonPath('data.0.id', $longest->id)->assertJsonPath('data.35.id', $alpha->id);
+    $descending = $this->getJson($url.'duration_desc&page=2')->assertOk();
+    expect(array_column($descending->json('data'), 'id'))->toBe([$alphaDigital->id, $beta->id, $zero->id, $unknown->id]);
 });
 
 it('removes a game and its related image records', function (): void {

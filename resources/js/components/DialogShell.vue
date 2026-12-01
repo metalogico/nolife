@@ -2,7 +2,12 @@
 import { ref, onMounted, onBeforeUnmount, useId } from 'vue'
 import { IconX } from '@tabler/icons-vue'
 const props = withDefaults(
-  defineProps<{ title: string; description?: string; size?: 'wide' | 'medium' | 'small' }>(),
+  defineProps<{
+    title: string
+    description?: string
+    size?: 'wide' | 'medium' | 'small'
+    busy?: boolean
+  }>(),
   { size: 'wide' },
 )
 const emit = defineEmits<{ close: [] }>()
@@ -12,7 +17,7 @@ const titleId = useId()
 let previous: HTMLElement | null = null
 let timer: ReturnType<typeof setTimeout>
 function close() {
-  if (leaving.value) {
+  if (leaving.value || props.busy) {
     return
   }
   leaving.value = true
@@ -54,8 +59,10 @@ defineExpose({ close })
   <dialog
     ref="element"
     :aria-labelledby="titleId"
+    :closedby="busy ? 'none' : undefined"
     :class="['dialog-shell', 'dialog--' + props.size, { 'dialog--leaving': leaving }]"
     @cancel.prevent="close"
+    @keydown.esc.stop.prevent="close"
     @click="backdrop"
   >
     <header class="dialog-header">
@@ -67,6 +74,7 @@ defineExpose({ close })
         type="button"
         class="icon-button dialog-close"
         aria-label="Close dialog"
+        :disabled="busy"
         @click="close"
       >
         <IconX :size="22" />

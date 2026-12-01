@@ -77,7 +77,10 @@ it('uses landscape artwork and excludes provider logos from the game imagery', f
 });
 
 it('applies metadata only to the selected copy while preserving personal values', function (): void {
-    $game = Game::factory()->playing()->create(['title' => 'My game', 'rating' => 9, 'duration_minutes' => 1530, 'total_played_minutes' => 750, 'format' => 'digital', 'platform' => 'PS5']);
+    $game = Game::factory()->playing()->create([
+        'title' => 'My game', 'rating' => 9, 'duration_minutes' => 1530, 'total_played_minutes' => 750,
+        'format' => 'digital', 'platform' => 'PS5', 'priority' => 'high', 'notes' => 'Meet Brok at the bridge.',
+    ]);
     $other = Game::factory()->create(['title' => 'My other copy', 'platform' => 'PS4']);
     Queue::fake([DownloadGameImage::class]);
     Http::fake([
@@ -87,10 +90,14 @@ it('applies metadata only to the selected copy while preserving personal values'
     $this->withSession(personalSession())->postJson('/api/v1/games/'.$game->id.'/metadata', ['igdb_id' => 1942])
         ->assertOk()->assertJsonPath('data.title', 'God of War')
         ->assertJsonPath('data.rating', 9)->assertJsonPath('data.status', 'playing')
+        ->assertJsonPath('data.priority', 'high')->assertJsonPath('data.notes', 'Meet Brok at the bridge.')
         ->assertJsonPath('data.duration_minutes', 1530)->assertJsonPath('data.total_played_minutes', 750)->assertJsonPath('data.format', 'digital')
         ->assertJsonPath('data.platform', 'PS5')->assertJsonCount(3, 'data.images');
     $this->assertDatabaseHas('games', ['id' => $other->id, 'title' => 'My other copy', 'igdb_id' => null]);
-    $this->assertDatabaseHas('games', ['id' => $game->id, 'duration_minutes' => 1530, 'total_played_minutes' => 750]);
+    $this->assertDatabaseHas('games', [
+        'id' => $game->id, 'duration_minutes' => 1530, 'total_played_minutes' => 750,
+        'priority' => 'high', 'notes' => 'Meet Brok at the bridge.',
+    ]);
     Queue::assertPushed(DownloadGameImage::class, 3);
     Http::assertSentCount(2);
 });

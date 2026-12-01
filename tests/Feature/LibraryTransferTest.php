@@ -26,6 +26,7 @@ function transferGame(): Game
     $game = Game::factory()->playing()->create([
         'title' => 'Café <Adventure> & friends', 'rating' => 8, 'duration_minutes' => 1230,
         'total_played_minutes' => 645, 'summary' => 'A personal summary.', 'release_year' => 2024,
+        'priority' => 'high', 'notes' => "Retour au café.\nPrendre le passage secret.",
         'developer' => 'Example developer', 'publisher' => 'Example publisher',
         'genres' => ['Adventure', 'Role-playing (RPG)'], 'igdb_id' => 1942,
         'igdb_url' => 'https://www.igdb.com/games/example',
@@ -113,6 +114,7 @@ it('downloads one private ZIP with the complete library and all image variants',
     expect($manifest['games'][0])->toMatchArray([
         'title' => 'Café <Adventure> & friends', 'rating' => 8,
         'duration_minutes' => 1230, 'total_played_minutes' => 645,
+        'priority' => 'high', 'notes' => "Retour au café.\nPrendre le passage secret.",
         'header_image_id' => $game->header_image_id,
         'genres' => ['Adventure', 'Role-playing (RPG)'],
         'created_at' => '2026-10-01T08:00:00.000000Z', 'updated_at' => '2026-10-21T09:00:00.000000Z',
@@ -159,6 +161,9 @@ it('replaces a different library with all personal data and images while keeping
     expect($imported->id)->toBeGreaterThan($old->id);
     expect($imported->rating)->toBe(8);
     expect($imported->total_played_minutes)->toBe(645);
+    $this->assertDatabaseHas('games', [
+        'id' => $imported->id, 'priority' => 'high', 'notes' => "Retour au café.\nPrendre le passage secret.",
+    ]);
     expect($imported->images()->whereKey($imported->header_image_id)->firstOrFail()->kind)->toBe('artwork');
     expect($settings->fresh()->getRawOriginal())->toBe($settingsBefore);
     (new DownloadGameImage($oldImage->id))->handle();
@@ -179,6 +184,23 @@ it('replaces a different library with all personal data and images while keeping
     foreach ($after['files'] as $path => $file) {
         expect(hash('sha256', Storage::disk('local')->get($path)))->toBe($file['sha256']);
     }
+});
+
+it('imports version one archives created before priority and notes with defaults', function (): void {
+    Storage::fake('local');
+    $source = Game::factory()->create(['priority' => 'low', 'notes' => 'New field']);
+    $transfer = app(LibraryTransfer::class);
+    $archive = $transfer->exportPath($transfer->export());
+    changeTransferArchive($archive, function (array &$data): void {
+        unset($data['games'][0]['priority'], $data['games'][0]['notes']);
+    });
+
+    $this->withSession(personalSession())->post('/api/v1/settings/library/import', [
+        'archive' => transferUpload($archive), 'confirm' => '1',
+    ], ['Accept' => 'application/json'])->assertOk()->assertExactJson(['games' => 1, 'images' => 0]);
+
+    $this->assertModelMissing($source);
+    $this->assertDatabaseHas('games', ['title' => $source->title, 'priority' => 'medium', 'notes' => null]);
 });
 
 it('returns 422 before modifying anything when confirmation is missing', function (): void {
@@ -291,6 +313,11 @@ it('returns 422 without replacing games when the archive is damaged or unsupport
     'invalid game data' => [function (string $path): void {
         changeTransferArchive($path, function (array &$data): void {
             $data['games'][0]['status'] = 'invalid';
+        });
+    }],
+    'invalid game priority' => [function (string $path): void {
+        changeTransferArchive($path, function (array &$data): void {
+            $data['games'][0]['priority'] = ' ';
         });
     }],
     'invalid genre structure' => [function (string $path): void {

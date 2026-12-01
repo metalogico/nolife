@@ -1,5 +1,6 @@
 export type GameStatus = 'playing' | 'planned' | 'completed' | 'tried' | 'dropped'
 export type GameFormat = 'physical' | 'digital'
+export type GamePriority = 'high' | 'medium' | 'low'
 export type LibraryView = GameStatus | 'collection'
 export interface GameImage {
   id: number
@@ -16,6 +17,8 @@ export interface Game {
   rating: number | null
   duration_minutes: number | null
   total_played_minutes: number | null
+  priority: GamePriority
+  notes: string | null
   summary: string | null
   release_year: number | null
   developer: string | null

@@ -1381,6 +1381,35 @@ svg {
   padding: 20px 0;
   border-bottom: 1px solid var(--border);
 }
+.priority-readout .custom-select {
+  width: 108px;
+}
+.priority-readout .select-trigger {
+  height: 34px;
+  padding-inline: 10px;
+}
+.text-button.detail-notes {
+  align-items: flex-start;
+  max-width: min(100%, 70ch);
+  margin-top: 20px;
+  text-align: left;
+}
+.detail-notes > svg {
+  flex: none;
+}
+.detail-notes > span {
+  min-width: 0;
+}
+.detail-notes-label {
+  display: block;
+}
+.detail-notes-preview {
+  margin-top: 3px;
+  color: #cbd3c3;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
 .playtime-value {
   display: inline-flex;
   align-items: center;
